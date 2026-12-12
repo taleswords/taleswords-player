@@ -52,6 +52,8 @@ export interface RuntimeLineStateDTO extends RuntimeRootContainer {
     choices: RuntimeChoiceDTO[]
     isEnded: boolean
     isTerminal: boolean
+    /** true when the line node has at least one outgoing connection */
+    hasOutgoing?: boolean
     callStack: RuntimeCallStackEntry[]
 }
 

@@ -79,11 +79,11 @@ const END_OF_ROAD = {
     callStack: []
 }
 
-const NOT_FOUND_BODY = { errors: [{ message: 'Project not found' }] }
+const NOT_FOUND_BODY = { errors: [{ message: 'Tale not found' }] }
 const NO_MAIN_SCENE_BODY = { errors: [{ message: 'No main scene found', code: 'story_not_ready' }] }
 const SERVER_ERROR_BODY = { errors: [{ message: 'something went wrong ' }] }
 
-const REFUSAL_TEXT = 'This story is not available.'
+const REFUSAL_TEXT = 'This tale is not available.'
 
 let outDir = ''
 let player: TaleswordsPlayerGlobal
@@ -124,19 +124,19 @@ function shell(element: Element): Element {
 function expectRefusal(element: Element, text = REFUSAL_TEXT): void {
     expect(element.children).toHaveLength(1)
     expect(shell(element).getAttribute('data-state')).toBe('unavailable')
-    expect(shell(element).children).toHaveLength(1)
+    expect([...shell(element).children].filter((child) => !child.matches('[data-taleswords-mark]'))).toHaveLength(1)
     const refusal = shell(element).querySelector('[data-taleswords-refusal="unavailable"]')
     expect(refusal).not.toBeNull()
     expect(refusal!.querySelector('[data-taleswords-unavailable]')?.textContent).toBe(text)
-    expect(shell(element).textContent).toBe(text)
+    expect([...shell(element).children].filter((child) => !child.matches('[data-taleswords-mark]')).map((child) => child.textContent).join('')).toBe(text)
     expect(shell(element).querySelector('button, img, [data-taleswords-text]')).toBeNull()
 }
 
 /** The shell settled 'error' and holds the error view alone: the copy and one enabled Start again, nothing of a story. */
-function expectErrorView(element: Element, text = 'The story could not be loaded.'): void {
+function expectErrorView(element: Element, text = 'The tale could not be loaded.'): void {
     expect(element.children).toHaveLength(1)
     expect(shell(element).getAttribute('data-state')).toBe('error')
-    expect(shell(element).children).toHaveLength(1)
+    expect([...shell(element).children].filter((child) => !child.matches('[data-taleswords-mark]'))).toHaveLength(1)
     const view = shell(element).children[0]!
     expect(view.matches('[data-taleswords-refusal="error"]')).toBe(true)
     expect(view.querySelector('[data-taleswords-error]')?.textContent).toBe(text)
@@ -219,6 +219,61 @@ describe("the reader's walk in the script-tag bundle", () => {
         expect(portrait).toHaveLength(1)
         expect(portrait[0]!.getAttribute('alt')).toBe('Mira')
         expect(portrait[0]!.getAttribute('src')).toBe('http://127.0.0.1:3358/uploads/mira.png')
+    })
+
+    it("[s1] #867 a line whose character shows no portrait names the speaker as visible text, in the portrait's slot", async () => {
+        stubFetch(ok({ ...LINE_1, character: { id: 'ch1', name: 'Mi<b>ra</b>' } }))
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+
+        const line = shell(element).querySelector('[data-taleswords-line]')
+        expect(line).not.toBeNull()
+        const speakers = line!.querySelectorAll('[data-taleswords-speaker]')
+        expect(speakers).toHaveLength(1)
+        expect(speakers[0]!.textContent).toBe('Mi<b>ra</b>')
+        expect(speakers[0]!.childElementCount).toBe(0)
+        expect(shell(element).querySelector('img[data-taleswords-portrait]')).toBeNull()
+        expect(speakers[0]!.nextElementSibling?.matches('p[data-taleswords-text]')).toBe(true)
+
+        vi.unstubAllGlobals()
+        document.body.innerHTML = ''
+
+        // An imageUrl image() cannot resolve: new URL throws on it against the API's base, so no portrait renders.
+        const unresolvable = 'http://[::1'
+        expect(() => new URL(unresolvable, API_BASE)).toThrow()
+        stubFetch(ok({ ...LINE_1, character: { id: 'ch1', name: 'Mira', imageUrl: unresolvable } }))
+        const unresolved = host()
+
+        expect(await player.mount(unresolved, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+
+        const labels = shell(unresolved).querySelectorAll('[data-taleswords-line] [data-taleswords-speaker]')
+        expect(labels).toHaveLength(1)
+        expect(labels[0]!.textContent).toBe('Mira')
+        expect(shell(unresolved).querySelector('img[data-taleswords-portrait]')).toBeNull()
+    })
+
+    it('[s2] #867 a line whose character has a portrait keeps its DOM: the portrait, then the text, and no speaker label', async () => {
+        stubFetch(ok({ ...LINE_1 }))
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+
+        const portrait = shell(element).querySelectorAll<HTMLImageElement>('img[data-taleswords-portrait]')
+        expect(portrait).toHaveLength(1)
+        expect(portrait[0]!.getAttribute('alt')).toBe('Mira')
+        expect(portrait[0]!.nextElementSibling?.matches('p[data-taleswords-text]')).toBe(true)
+        expect(shell(element).querySelector('[data-taleswords-speaker]')).toBeNull()
+    })
+
+    it('[s3] #867 a line with no character renders no speaker label', async () => {
+        stubFetch(ok({ ...LINE_2 }))
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+
+        expect(shell(element).querySelector('[data-taleswords-text]')?.textContent).toBe(LINE_2.text)
+        expect(shell(element).querySelector('[data-taleswords-speaker]')).toBeNull()
     })
 
     it('[a5] offers the choices in order; the unavailable one is disabled and a click on it fetches nothing', async () => {
@@ -338,6 +393,56 @@ describe("the reader's walk in the script-tag bundle", () => {
         await expectEndOfRoadFallback(withoutEnding)
     })
 
+    it("[a7c] #1226 an authored ending whose only content is an imageless character shows the character's name as visible text", async () => {
+        stubFetch(ok(LINE_2), ok({ ...AUTHORED_ENDING, ending: { character: { id: 'ch1', name: 'Mira' } } }))
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+        shell(element).querySelector<HTMLButtonElement>('button[data-taleswords-continue]')!.click()
+        await vi.waitFor(() => expect(shell(element).querySelector('[data-taleswords-ending]')).not.toBeNull())
+
+        const ending = shell(element).querySelector('[data-taleswords-ending]')!
+        expect(ending.getAttribute('data-taleswords-ending')).toBe('authored')
+        expect(ending.childElementCount).toBeGreaterThan(0)
+        const name = ending.querySelector('[data-taleswords-ending-character]')
+        expect(name).not.toBeNull()
+        expect(name!.tagName).not.toBe('IMG')
+        expect(name!.textContent).toBe('Mira')
+    })
+
+    it("[a7c] #1226 an authored ending whose character has a portrait shows the portrait, alt the character's name, as today", async () => {
+        stubFetch(
+            ok(LINE_2),
+            ok({ ...AUTHORED_ENDING, ending: { character: { id: 'ch1', name: 'Mira', imageUrl: '/uploads/mira.png' } } })
+        )
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+        shell(element).querySelector<HTMLButtonElement>('button[data-taleswords-continue]')!.click()
+        await vi.waitFor(() => expect(shell(element).querySelector('[data-taleswords-ending]')).not.toBeNull())
+
+        const ending = shell(element).querySelector('[data-taleswords-ending]')!
+        expect(ending.getAttribute('data-taleswords-ending')).toBe('authored')
+        const portrait = ending.querySelectorAll<HTMLImageElement>('img[data-taleswords-portrait]')
+        expect(portrait).toHaveLength(1)
+        expect(portrait[0]!.getAttribute('alt')).toBe('Mira')
+        expect(ending.querySelector('[data-taleswords-ending-character]')).toBeNull()
+    })
+
+    it("[a7c] #1226 an authored ending with a title and an imageless character shows the title, and the name is not added", async () => {
+        stubFetch(ok(LINE_2), ok({ ...AUTHORED_ENDING, ending: { title: 'T', character: { id: 'ch1', name: 'Mira' } } }))
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+        shell(element).querySelector<HTMLButtonElement>('button[data-taleswords-continue]')!.click()
+        await vi.waitFor(() => expect(shell(element).querySelector('[data-taleswords-ending]')).not.toBeNull())
+
+        const ending = shell(element).querySelector('[data-taleswords-ending]')!
+        expect(ending.getAttribute('data-taleswords-ending')).toBe('authored')
+        expect(ending.querySelector('[data-taleswords-ending-title]')?.textContent).toBe('T')
+        expect(ending.querySelector('[data-taleswords-ending-character]')).toBeNull()
+    })
+
     it('[a8] the end of the road offers restart alone, names nothing as unfinished, and restart re-reads the start', async () => {
         const stub = stubFetch(ok(LINE_2), ok(END_OF_ROAD), ok(LINE_1))
         const element = host()
@@ -446,7 +551,7 @@ describe('the refusal when the story cannot be opened', () => {
         expectRefusal(notFound)
         expect(shell(noMainScene).getAttribute('data-state')).toBe('not-ready')
         expect(shell(noMainScene).querySelectorAll('[data-taleswords-refusal="not-ready"]')).toHaveLength(1)
-        expect(shell(noMainScene).textContent).toBe('This story is not ready yet.')
+        expect([...shell(noMainScene).children].filter((child) => !child.matches('[data-taleswords-mark]')).map((child) => child.textContent).join('')).toBe('This tale is not ready yet.')
         expect(shell(noMainScene).querySelector('button')).toBeNull()
         expect(shell(noMainScene).querySelector('[data-taleswords-refusal="unavailable"]')).toBeNull()
         expect(noMainScene.innerHTML).not.toBe(notFound.innerHTML)
@@ -517,7 +622,7 @@ describe('the refusal when the story cannot be opened', () => {
 
         for (const element of [notFound, serverError]) {
             const text = shell(element).textContent!
-            for (const leak of ['Project not found', 'something went wrong', 'Error', 'at ']) {
+            for (const leak of ['Tale not found', 'something went wrong', 'Error', 'at ']) {
                 expect(text, leak).not.toContain(leak)
             }
         }
@@ -577,7 +682,7 @@ describe('the refusal when the story cannot be opened', () => {
         ).toBe('error')
 
         expectErrorView(element, 'Try this story again later.')
-        expect(shell(element).textContent).not.toContain('The story could not be loaded.')
+        expect(shell(element).textContent).not.toContain('The tale could not be loaded.')
     })
 
     it('[r11] a 404 without the story_not_ready code stays the plain refusal', async () => {
@@ -694,10 +799,58 @@ describe('the dead end when every choice on a line is unavailable', () => {
     })
 })
 
+describe('line layout parity (#1554): Continue lays out like authored choices', () => {
+    // Own fixtures, so no shared fixture changes. The site's indent rule reaches only buttons inside the choices wrapper.
+    const CONTINUE_ONLY_LINE = { ...LINE_2, nodeId: 'n1554-continue', text: 'The lantern flickers.', choices: [] }
+    const CHOICES_LINE = {
+        ...LINE_2,
+        nodeId: 'n1554-choices',
+        text: 'Which path?',
+        choices: [
+            { choiceId: 'c1554-a', label: 'Left' },
+            { choiceId: 'c1554-b', label: 'Right' }
+        ]
+    }
+
+    it('[l1] a Continue-only line places Continue inside the choices wrapper, like authored choices', async () => {
+        stubFetch(ok(CONTINUE_ONLY_LINE))
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+
+        const text = shell(element).querySelector('[data-taleswords-text]')!
+        expect(text.textContent).toBe(CONTINUE_ONLY_LINE.text)
+        const continueButton = shell(element).querySelector<HTMLButtonElement>('button[data-taleswords-continue]')!
+        expect(continueButton).not.toBeNull()
+        const wrapper = continueButton.closest('[data-taleswords-choices]')
+        expect(wrapper).not.toBeNull()
+        expect(wrapper!.parentElement).toBe(text.parentElement)
+        expect(text.parentElement!.matches('[data-taleswords-line]')).toBe(true)
+    })
+
+    it('[l2] a line with authored choices places every choice inside the choices wrapper of the line view', async () => {
+        stubFetch(ok(CHOICES_LINE))
+        const element = host()
+
+        expect(await player.mount(element, { projectId: 'p1', apiBase: API_BASE }).ready).toBe('ready')
+
+        const text = shell(element).querySelector('[data-taleswords-text]')!
+        expect(text.textContent).toBe(CHOICES_LINE.text)
+        const choices = [...shell(element).querySelectorAll<HTMLButtonElement>('button[data-taleswords-choice]')]
+        expect(choices).toHaveLength(2)
+        for (const choice of choices) {
+            const wrapper = choice.closest('[data-taleswords-choices]')
+            expect(wrapper).not.toBeNull()
+            expect(wrapper!.parentElement).toBe(text.parentElement)
+        }
+        expect(text.parentElement!.matches('[data-taleswords-line]')).toBe(true)
+    })
+})
+
 describe('host onState', () => {
     // The closed set of values the host may hear, and what must never travel with them (the leak list of [r6], widened).
     const HOST_STATES = ['ready', 'unavailable', 'not-ready', 'ended', 'error']
-    const LEAKS = ['Project not found', 'No main scene found', 'story_not_ready', 'something went wrong', 'Error', 'at ', 'http', '/', 'p1']
+    const LEAKS = ['Tale not found', 'No main scene found', 'story_not_ready', 'something went wrong', 'Error', 'at ', 'http', '/', 'p1']
 
     /** Every argument onState is ever called with, in order: one call with one argument adds one item. */
     function listen(): { heard: unknown[]; onState: (...args: unknown[]) => void } {

@@ -271,6 +271,39 @@ describe("the reader's walk through the React TaleswordsPlayer", () => {
         expect(consoleError).not.toHaveBeenCalled()
     })
 
+    it('[1420-2] a tag prop is sent on the start read and the shell settles ready', async () => {
+        const stub = stubFetch(ok(LINE_1))
+        const element = host()
+
+        await render(rootOn(element), { projectId: 'p1', apiBase: API_BASE, tag: 'newsletter' })
+        await settled(element, 'ready')
+
+        expect(stub).toHaveBeenCalledTimes(1)
+        expect(call(stub, 0)[0]).toBe(START_URL + '?tag=newsletter')
+        expect(consoleError).not.toHaveBeenCalled()
+    })
+
+    it('[1420-8] a re-render with the same tag sends nothing; a changed tag starts the story over with one start carrying the new tag', async () => {
+        const stub = stubFetch(ok(LINE_1), ok(LINE_2))
+        const element = host()
+        const root = rootOn(element)
+
+        await render(root, { projectId: 'p1', apiBase: API_BASE, tag: 'newsletter' })
+        await settled(element, 'ready')
+        const firstShell = shell(element)
+
+        await render(root, { projectId: 'p1', apiBase: API_BASE, tag: 'newsletter' })
+        await tick()
+        expect(stub).toHaveBeenCalledTimes(1)
+        expect(shell(element)).toBe(firstShell)
+
+        await render(root, { projectId: 'p1', apiBase: API_BASE, tag: 'blog' })
+        await vi.waitFor(() => expect(shell(element).querySelector('[data-taleswords-text]')?.textContent).toBe(LINE_2.text))
+        await tick()
+        expect(stub.mock.calls.map(([url]) => url)).toEqual([START_URL + '?tag=newsletter', START_URL + '?tag=blog'])
+        expect(consoleError).not.toHaveBeenCalled()
+    })
+
     it("[a3] package.json exports './react' from build/ and declares react, not react-dom, as an optional peer", () => {
         const pkg = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as {
             exports?: Record<string, unknown>

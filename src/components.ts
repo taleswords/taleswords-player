@@ -9,7 +9,7 @@ export type { PlayerCopy, PlayerHandle, PlayerState, PlayerHostState } from './b
 /**
  * The Vue 3 player: one div that holds the same reader's walk the static embed
  * mounts. It mounts on insert, mounts again on the same div when projectId,
- * apiBase or any copy wording changes value (mount replaces the earlier walk,
+ * apiBase, tag or any copy wording changes value (mount replaces the earlier walk,
  * so the story starts over), and unmounts when it goes away. A copy object
  * equal in value to the last one, new or the same, does not remount it.
  * Errors that mount throws are not caught.
@@ -19,7 +19,8 @@ export const TaleswordsPlayer = defineComponent({
     props: {
         projectId: { type: String, required: true },
         apiBase: { type: String, required: true },
-        copy: { type: Object as PropType<Partial<PlayerCopy>>, required: false }
+        copy: { type: Object as PropType<Partial<PlayerCopy>>, required: false },
+        tag: { type: String, required: false }
     },
     emits: { state: (state: PlayerHostState) => typeof state === 'string' },
     setup(props, { emit }) {
@@ -28,11 +29,12 @@ export const TaleswordsPlayer = defineComponent({
 
         function mountPlayer(): void {
             if (host.value === null) return
-            const { projectId, apiBase, copy } = props
+            const { projectId, apiBase, copy, tag } = props
             handle = mount(host.value, {
                 projectId,
                 apiBase,
                 ...(copy ? { copy } : {}),
+                ...(tag ? { tag } : {}),
                 onState: (state: PlayerHostState) => emit('state', state)
             })
         }
@@ -43,7 +45,7 @@ export const TaleswordsPlayer = defineComponent({
             const wording = copy
                 ? (Object.keys(copy) as (keyof PlayerCopy)[]).sort().map(key => [key, copy[key]])
                 : null
-            return JSON.stringify([props.projectId, props.apiBase, wording])
+            return JSON.stringify([props.projectId, props.apiBase, wording, props.tag])
         }, mountPlayer)
         onBeforeUnmount(() => {
             handle?.unmount()

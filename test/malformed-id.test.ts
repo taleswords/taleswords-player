@@ -73,12 +73,13 @@ describe('TaleswordsPlayer.mount on a malformed project id', () => {
         expect(await handle.ready).toBe('error')
         const shell = element.querySelector('[data-taleswords-player]')!
         expect(shell.getAttribute('data-state')).toBe('error')
-        expect(shell.children).toHaveLength(1)
+        expect([...shell.children].filter((child) => !child.matches('[data-taleswords-mark]'))).toHaveLength(1)
+        expect(shell.querySelectorAll('[data-taleswords-mark]')).toHaveLength(1)
         expect(shell.children[0]!.matches('[data-taleswords-refusal="error"]')).toBe(true)
 
         const refusals = element.querySelectorAll('[data-taleswords-refusal="error"]')
         expect(refusals).toHaveLength(1)
-        expect(refusals[0]!.querySelector('[data-taleswords-error]')!.textContent).toBe('The story could not be loaded.')
+        expect(refusals[0]!.querySelector('[data-taleswords-error]')!.textContent).toBe('The tale could not be loaded.')
 
         const buttons = element.querySelectorAll('button')
         expect(buttons).toHaveLength(1)

@@ -69,9 +69,9 @@ const END_OF_ROAD = {
     callStack: []
 }
 
-const NOT_FOUND_BODY = { errors: [{ message: 'Project not found' }] }
+const NOT_FOUND_BODY = { errors: [{ message: 'Tale not found' }] }
 
-const REFUSAL_TEXT = 'This story is not available.'
+const REFUSAL_TEXT = 'This tale is not available.'
 
 type Answer = { status: number; body: unknown }
 
@@ -109,7 +109,7 @@ function shell(element: Element): Element {
 const apps: App[] = []
 
 /** A Vue 3 site rendering the wrapper into the host, as a site would. */
-function mountWrapper(element: Element, props: { projectId: string; apiBase: string; copy?: Partial<PlayerCopy> }): App {
+function mountWrapper(element: Element, props: { projectId: string; apiBase: string; copy?: Partial<PlayerCopy>; tag?: string }): App {
     const app = createApp({ render: () => h(TaleswordsPlayer, props) })
     app.mount(element)
     apps.push(app)
@@ -130,11 +130,12 @@ function expectRefusal(element: Element, text = REFUSAL_TEXT): void {
     expect(element.children).toHaveLength(1)
     expect(element.children[0]!.children).toHaveLength(1)
     expect(shell(element).getAttribute('data-state')).toBe('unavailable')
-    expect(shell(element).children).toHaveLength(1)
+    expect([...shell(element).children].filter((child) => !child.matches('[data-taleswords-mark]'))).toHaveLength(1)
+    expect(shell(element).querySelectorAll('[data-taleswords-mark]')).toHaveLength(1)
     const refusal = shell(element).querySelector('[data-taleswords-refusal="unavailable"]')
     expect(refusal).not.toBeNull()
     expect(refusal!.querySelector('[data-taleswords-unavailable]')?.textContent).toBe(text)
-    expect(shell(element).textContent).toBe(text)
+    expect([...shell(element).children].filter((child) => !child.matches('[data-taleswords-mark]')).map((child) => child.textContent).join('')).toBe(text)
     expect(shell(element).querySelector('button, img, [data-taleswords-text]')).toBeNull()
 }
 
@@ -401,12 +402,78 @@ describe("the reader's walk through the Vue 3 TaleswordsPlayer", () => {
         expect(init.method ?? 'GET').toBe('GET')
         expect(init.credentials).toBe('omit')
     })
+
+    it('[1420-3] a tag prop is sent on the start read, the shell settles ready and the div carries no tag attribute', async () => {
+        const stub = stubFetch(ok(LINE_1))
+        const element = host()
+
+        mountWrapper(element, { projectId: 'p1', apiBase: API_BASE, tag: 'newsletter' })
+        await settled(element, 'ready')
+
+        expect(stub).toHaveBeenCalledTimes(1)
+        expect(call(stub, 0)[0]).toBe(START_URL + '?tag=newsletter')
+        const wrapperDiv = element.children[0]!
+        expect(wrapperDiv.tagName).toBe('DIV')
+        expect(shell(element).parentElement).toBe(wrapperDiv)
+        expect(wrapperDiv.hasAttribute('tag')).toBe(false)
+    })
+
+    it("[1420-7] 'Start again' in a tagged embed GETs the same start URL, tag included", async () => {
+        const stub = stubFetch(ok(LINE_2), ok(END_OF_ROAD), ok(LINE_1))
+        const element = host()
+
+        mountWrapper(element, { projectId: 'p1', apiBase: API_BASE, tag: 'newsletter' })
+        await settled(element, 'ready')
+        shell(element).querySelector<HTMLButtonElement>('button[data-taleswords-continue]')!.click()
+        await vi.waitFor(() => expect(shell(element).querySelector('[data-taleswords-restart]')).not.toBeNull())
+
+        const restart = shell(element).querySelector<HTMLButtonElement>('button[data-taleswords-restart]')!
+        expect(restart.textContent).toBe('Start again')
+        restart.click()
+        await vi.waitFor(() => expect(shell(element).querySelector('[data-taleswords-text]')?.textContent).toBe(LINE_1.text))
+
+        expect(stub).toHaveBeenCalledTimes(3)
+        expect(call(stub, 0)[0]).toBe(START_URL + '?tag=newsletter')
+        expect(call(stub, 2)[0]).toBe(START_URL + '?tag=newsletter')
+    })
+
+    it('[1420-8] a re-render with the same tag sends nothing; a changed tag starts the story over with one start carrying the new tag', async () => {
+        const stub = stubFetch(ok(LINE_1), ok(LINE_2))
+        const element = host()
+        const counter = ref(0)
+        const tag = ref('newsletter')
+
+        const app = createApp({
+            render: () =>
+                h('section', [
+                    h('span', String(counter.value)),
+                    h(TaleswordsPlayer, { projectId: 'p1', apiBase: API_BASE, tag: tag.value })
+                ])
+        })
+        app.mount(element)
+        apps.push(app)
+        await settled(element, 'ready')
+        const firstShell = shell(element)
+
+        counter.value++
+        await nextTick()
+        await new Promise(resolveTick => setTimeout(resolveTick, 0))
+        expect(element.querySelector('span')?.textContent).toBe('1')
+        expect(stub).toHaveBeenCalledTimes(1)
+        expect(shell(element)).toBe(firstShell)
+
+        tag.value = 'blog'
+        await nextTick()
+        await vi.waitFor(() => expect(shell(element).querySelector('[data-taleswords-text]')?.textContent).toBe(LINE_2.text))
+        await new Promise(resolveTick => setTimeout(resolveTick, 0))
+        expect(stub.mock.calls.map(([url]) => url)).toEqual([START_URL + '?tag=newsletter', START_URL + '?tag=blog'])
+    })
 })
 
 describe('host state event', () => {
     // The closed set a Vue site may hear, and what must never travel with it (the leak list of traversal's host onState).
     const HOST_STATES = ['ready', 'unavailable', 'not-ready', 'ended', 'error']
-    const LEAKS = ['Project not found', 'No main scene found', 'story_not_ready', 'something went wrong', 'Error', 'at ', 'http', '/', 'p1']
+    const LEAKS = ['Tale not found', 'No main scene found', 'story_not_ready', 'something went wrong', 'Error', 'at ', 'http', '/', 'p1']
     const NO_MAIN_SCENE_BODY = { errors: [{ message: 'No main scene found', code: 'story_not_ready' }] }
     const SERVER_ERROR_BODY = { errors: [{ message: 'something went wrong ' }] }
 
@@ -590,7 +657,7 @@ describe('host state event', () => {
             expect(listener.dataStates, label).toEqual(['ready', 'error'])
             const view = shell(element).querySelector('[data-taleswords-refusal="error"]')
             expect(view, label).not.toBeNull()
-            expect(view!.querySelector('[data-taleswords-error]')?.textContent).toBe('The story could not be loaded.')
+            expect(view!.querySelector('[data-taleswords-error]')?.textContent).toBe('The tale could not be loaded.')
             const restart = view!.querySelectorAll<HTMLButtonElement>('button')
             expect(restart).toHaveLength(1)
             expect(restart[0]!.hasAttribute('data-taleswords-restart')).toBe(true)
@@ -842,5 +909,18 @@ describe('host state event', () => {
         expect(row).toBeDefined()
         expect(row).not.toContain('(coming)')
         expect(row).toContain('Vue 3 `TaleswordsPlayer` component')
+    })
+
+    it('[1420-9] the README names tag in the mount signature, the options table, the React entry row, and the Vue props and remount sentences', () => {
+        const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+        const lines = readFileSync(join(packageRoot, 'README.md'), 'utf8').split('\n')
+        const options = lines.slice(lines.indexOf('## Mount options') + 1, lines.indexOf('## Vue component'))
+        const section = lines.slice(lines.indexOf('## Vue component') + 1, lines.indexOf('## Development'))
+
+        expect(options.find(line => line.startsWith('TaleswordsPlayer.mount(element, {')), 'mount signature').toMatch(/\btag\b/)
+        expect(options.filter(line => line.startsWith('| `tag` |')), 'options table row').toHaveLength(1)
+        expect(lines.find(line => line.startsWith('| `@taleswords/player/react` |')), 'React entry row').toContain('`tag`')
+        expect(section.find(line => line.includes('It takes the props')), 'Vue props sentence').toContain('`tag`')
+        expect(section.find(line => line.includes('remounts the player')), 'remount sentence').toContain('`tag`')
     })
 })

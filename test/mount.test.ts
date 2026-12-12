@@ -16,11 +16,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 type PlayerState = 'ready' | 'unavailable' | 'error'
 type PlayerHandle = { unmount(): void; ready: Promise<PlayerState> }
 type TaleswordsPlayerGlobal = {
-    mount(element: Element, options: { projectId: string; apiBase: string }): PlayerHandle
+    mount(element: Element, options: { projectId: string; apiBase: string; place?: string; tag?: unknown }): PlayerHandle
 }
 
 const START_BODY = { type: 'line', nodeId: 'n1', choices: [], isEnded: false, isTerminal: false, callStack: [] }
-const NOT_FOUND_BODY = { errors: [{ message: 'Project not found' }] }
+const NOT_FOUND_BODY = { errors: [{ message: 'Tale not found' }] }
 
 let outDir = ''
 let bundle = ''
@@ -77,6 +77,118 @@ describe('TaleswordsPlayer.mount from the script-tag bundle', () => {
 
         expect(await handle.ready).toBe('ready')
         expect(element.querySelector('[data-taleswords-player]')!.getAttribute('data-state')).toBe('ready')
+    })
+
+    // Card #1372: our own site names where a tale is played; nobody else sends anything new.
+    const startOf = async (options: { projectId: string; apiBase: string; place?: string; tag?: unknown }) => {
+        const fetchStub = vi.fn(async () => startResponse())
+        vi.stubGlobal('fetch', fetchStub)
+        const handle = player.mount(host(), options)
+        expect(await handle.ready).toBe('ready')
+        handle.unmount()
+        expect(fetchStub).toHaveBeenCalledTimes(1)
+        return fetchStub.mock.calls[0] as unknown as [string, RequestInit]
+    }
+    const expectTodaysInit = (init: RequestInit) => {
+        expect(Object.keys(init).sort()).toEqual(['credentials', 'method', 'signal'])
+        expect(init.method).toBe('GET')
+        expect(init.credentials).toBe('omit')
+        expect(init.signal).toBeInstanceOf(AbortSignal)
+    }
+
+    it("[1372-1] place 'hero' names the hero on the start read, with today's init", async () => {
+        const [url, init] = await startOf({ projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/', place: 'hero' })
+        expect(url).toBe('http://127.0.0.1:3358/api/v1/runtime/projects/p%201/start?place=hero')
+        expectTodaysInit(init)
+    })
+
+    it("[1372-2] place 'reader' names the reader's page on the start read, with today's init", async () => {
+        const [url, init] = await startOf({ projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/', place: 'reader' })
+        expect(url).toBe('http://127.0.0.1:3358/api/v1/runtime/projects/p%201/start?place=reader')
+        expectTodaysInit(init)
+    })
+
+    it("[1372-4] a third party's mount, with no place or a place that is neither, sends exactly today's start read", async () => {
+        const expected = 'http://127.0.0.1:3358/api/v1/runtime/projects/p%201/start'
+        for (const place of [undefined, 'embed', 'site', 'HERO', 'hero ', '']) {
+            const options = place === undefined
+                ? { projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/' }
+                : { projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/', place }
+            const [url, init] = await startOf(options)
+            expect(url, `place ${JSON.stringify(place)}`).toBe(expected)
+            expectTodaysInit(init)
+        }
+    })
+
+    // Card #1420: an author's own word for an embed travels on the start read; a word the server would ignore is left out.
+    it("[1420-1] a tag is sent on the start read unchanged, up to 32 characters, with today's init", async () => {
+        const longest = 'Blog-2026-ABCDEFGHIJKLMNOPQRSTUV'
+        expect(longest).toHaveLength(32)
+        for (const tag of ['newsletter', longest]) {
+            const [url, init] = await startOf({ projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/', tag })
+            expect(url).toBe('http://127.0.0.1:3358/api/v1/runtime/projects/p%201/start?tag=' + tag)
+            expectTodaysInit(init)
+        }
+    })
+
+    it('[1420-5] a tag the server would ignore is left out, mount does not throw and the tale settles ready', async () => {
+        const expected = 'http://127.0.0.1:3358/api/v1/runtime/projects/p%201/start'
+        const badTags: unknown[] = ['a'.repeat(33), 'news letter', '', 'news_letter', 'café', 42, null, ['newsletter']]
+        const sent: [unknown, string][] = []
+        for (const tag of badTags) {
+            const label = `tag ${JSON.stringify(tag)}`
+            const fetchStub = vi.fn(async () => startResponse())
+            vi.stubGlobal('fetch', fetchStub)
+            const element = host()
+
+            let handle!: PlayerHandle
+            expect(() => {
+                handle = player.mount(element, { projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/', tag })
+            }, label).not.toThrow()
+            expect(await handle.ready, label).toBe('ready')
+            expect(element.querySelector('[data-taleswords-player]')!.getAttribute('data-state'), label).toBe('ready')
+
+            expect(fetchStub, label).toHaveBeenCalledTimes(1)
+            const [url, init] = fetchStub.mock.calls[0] as unknown as [string, RequestInit]
+            expectTodaysInit(init)
+            sent.push([tag, url])
+            handle.unmount()
+        }
+        // Compared together, so a failure names every tag that was wrongly sent.
+        expect(sent).toEqual(badTags.map((tag) => [tag, expected]))
+    })
+
+    it("[1420-6] a place and a tag share one '?', place first; a bad tag leaves today's place URL", async () => {
+        for (const place of ['hero', 'reader']) {
+            const placed = `http://127.0.0.1:3358/api/v1/runtime/projects/p%201/start?place=${place}`
+            const [both, init] = await startOf({ projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/', place, tag: 'newsletter' })
+            expect(both).toBe(placed + '&tag=newsletter')
+            expect(both.split('?')).toHaveLength(2)
+            expectTodaysInit(init)
+
+            const [placeOnly] = await startOf({ projectId: 'p 1', apiBase: 'http://127.0.0.1:3358/', place, tag: 'news letter' })
+            expect(placeOnly).toBe(placed)
+        }
+    })
+
+    it('[1420-two] two embeds on one page, mounted with different tags, each request their own', async () => {
+        const fetchStub = vi.fn(async () => startResponse())
+        vi.stubGlobal('fetch', fetchStub)
+
+        const first = player.mount(host(), { projectId: 'p1', apiBase: 'http://127.0.0.1:3358', tag: 'newsletter' })
+        const second = player.mount(host(), { projectId: 'p1', apiBase: 'http://127.0.0.1:3358', tag: 'blog' })
+        expect(await first.ready).toBe('ready')
+        expect(await second.ready).toBe('ready')
+        expect(document.querySelectorAll('[data-taleswords-player][data-state="ready"]')).toHaveLength(2)
+
+        const urls = (fetchStub.mock.calls as unknown as [string, RequestInit][]).map(([url]) => url)
+        expect(urls).toEqual([
+            'http://127.0.0.1:3358/api/v1/runtime/projects/p1/start?tag=newsletter',
+            'http://127.0.0.1:3358/api/v1/runtime/projects/p1/start?tag=blog'
+        ])
+
+        first.unmount()
+        second.unmount()
     })
 
     it("[a'] shows the not-available state when the read answers 404", async () => {

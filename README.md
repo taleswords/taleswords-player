@@ -25,7 +25,7 @@ readerLink('my-project-id', 'https://stories.example.org')
 | `@taleswords/player` | runtime contract types, `readerLink`, `READER_PATH_PATTERN` |
 | `@taleswords/player/browser` | the browser mount API: `mount(element, options)`, returning `{ unmount, ready }`; also the `TaleswordsPlayer` global of `build/player.iife.js` |
 | `@taleswords/player/components` | framework components: the Vue 3 `TaleswordsPlayer` component (see [Vue component](#vue-component)) |
-| `@taleswords/player/react` | the React `TaleswordsPlayer` component: the props `projectId`, `apiBase`, `copy` and `onState`, with the same meanings as the mount options |
+| `@taleswords/player/react` | the React `TaleswordsPlayer` component: the props `projectId`, `apiBase`, `copy`, `onState` and `tag`, with the same meanings as the mount options |
 
 The mount API and the browser bundle are documented under [Mount options](#mount-options).
 
@@ -81,7 +81,7 @@ The same file is at `https://cdn.jsdelivr.net/npm/@taleswords/player/build/playe
 ## Mount options
 
 ```ts
-TaleswordsPlayer.mount(element, { projectId, apiBase, copy, onState })
+TaleswordsPlayer.mount(element, { projectId, apiBase, copy, onState, tag })
 ```
 
 | Option | Meaning |
@@ -90,6 +90,7 @@ TaleswordsPlayer.mount(element, { projectId, apiBase, copy, onState })
 | `apiBase` | required, non-empty string: the base URL of the Taleswords API the story is read from |
 | `copy` | optional: replaces any of the reader's own words (`continue`, `restart`, `endOfRoad`, `deadEnd`, `unavailable`, `notReady`, `error`); story text is never replaced |
 | `onState` | optional function: told where the player stands after each settled read |
+| `tag` | optional string: your own word for this embed, such as `newsletter`, so that readings from different places can be counted apart. 1 to 32 characters: letters `A` to `Z` in either case, digits and hyphens. Any other value is ignored and the tale still plays. Upper and lower case are different tags: `Blog` is not `blog` |
 
 ### `onState`
 
@@ -123,11 +124,11 @@ TaleswordsPlayer.mount(document.getElementById('story'), {
 import { TaleswordsPlayer } from '@taleswords/player/components'
 ```
 
-`TaleswordsPlayer` is a Vue 3 component that renders one div and mounts the player in it. It takes the props `projectId` (required string), `apiBase` (required string) and `copy` (optional), with the same meanings as the mount options above.
+`TaleswordsPlayer` is a Vue 3 component that renders one div and mounts the player in it. It takes the props `projectId` (required string), `apiBase` (required string), `copy` (optional) and `tag` (optional string), with the same meanings as the mount options above.
 
 It declares one event, `state`, heard as `@state` in a template or as `onState` in `h()`. The event fires exactly as `onState` does: once per settled read (the start read, each advance, each restart), with the same five values and meanings as the `onState` table above (`'ready'`, `'unavailable'`, `'not-ready'`, `'ended'`, `'error'`). The payload is the state name only, its one argument.
 
-Nothing is heard after the component unmounts. A change of `projectId`, `apiBase` or any `copy` wording remounts the player, so the story starts over, and only the new mount is heard from then on.
+Nothing is heard after the component unmounts. A change of `projectId`, `apiBase`, `tag` or any `copy` wording remounts the player, so the story starts over, and only the new mount is heard from then on.
 
 ```vue
 <TaleswordsPlayer
